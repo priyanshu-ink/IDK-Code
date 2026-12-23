@@ -1,0 +1,61 @@
+name: Build Web + APK (Capacitor)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Capacitor
+        run: npm install
+
+      - name: Generate PNG icons from www/icon.svg
+        run: |
+          sudo apt-get update && sudo apt-get install -y librsvg2-bin
+          rsvg-convert -w 192 -h 192 www/icon.svg -o www/icon-192.png
+          rsvg-convert -w 512 -h 512 www/icon.svg -o www/icon-512.png
+
+      - name: Add Android & sync
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Apply custom IDK Kode icon
+        run: |
+          for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            dir="android/app/src/main/res/mipmap-${pair%%:*}"
+            sz="${pair##*:}"
+            mkdir -p "$dir"
+            rsvg-convert -w "$sz" -h "$sz" www/icon.svg -o "$dir/ic_launcher.png"
+            rsvg-convert -w "$sz" -h "$sz" www/icon.svg -o "$dir/ic_launcher_round.png"
+            rsvg-convert -w "$sz" -h "$sz" www/icon.svg -o "$dir/ic_launcher_foreground.png"
+          done
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: IDK-Kode-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
