@@ -1,0 +1,12 @@
+{
+  "appId": "com.idkkode.app",
+  "appName": "IDK Kode",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0B0912"
+  }
+}
