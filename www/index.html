@@ -3080,9 +3080,10 @@ export function createCard({ title, body, tag = 'demo' }) {
   function indentOrOutdentSelection(outdent = false) {
     const tabSize = state.settings.tabSize || 2;
     const indent = ' '.repeat(tabSize);
-    const val = textarea.value;
-    const selStart = textarea.selectionStart;
-    const selEnd = textarea.selectionEnd;
+    const val = getEditorVal();
+    const sel = getEditorSel();
+    const selStart = sel.start;
+    const selEnd = sel.end;
     const blockStart = val.lastIndexOf('\n', selStart - 1) + 1;
     let blockEnd = val.indexOf('\n', selEnd);
     if (blockEnd === -1) blockEnd = val.length;
@@ -3115,43 +3116,38 @@ export function createCard({ title, body, tag = 'demo' }) {
 
     if (outdent && totalDelta === 0) return false;
     const replacement = nextLines.join('\n');
-    const prevTop = textarea.scrollTop, prevLeft = textarea.scrollLeft;
-    if (typeof textarea.setRangeText === 'function') {
-      textarea.setRangeText(replacement, blockStart, endPos, 'preserve');
-    } else {
-      textarea.value = val.slice(0, blockStart) + replacement + val.slice(endPos);
-    }
     const newStart = Math.max(blockStart, selStart + firstDelta);
     const newEnd = Math.max(newStart, selEnd + totalDelta);
-    textarea.setSelectionRange(newStart, newEnd);
-    textarea.scrollTop = prevTop;
-    textarea.scrollLeft = prevLeft;
-    handleEditorInput(true, 'insertText');
+    replaceEditorRange(blockStart, endPos, replacement, newStart, newEnd, 'insertText');
     return true;
   }
 
   function tryTabOut() {
-    const pos = textarea.selectionStart;
-    if (pos !== textarea.selectionEnd) return false;
-    const val = textarea.value;
+    const sel = getEditorSel();
+    const pos = sel.start;
+    if (pos !== sel.end) return false;
+    const val = getEditorVal();
     const next = val[pos];
     if (!next) return false;
+    let targetPos = -1;
     // Jump past closing HTML tag if cursor sits right before </tag>
     if (next === '<' && val[pos + 1] === '/') {
       const m = val.slice(pos).match(/^<\/[a-zA-Z][\w-]*>/);
-      if (m) {
-        textarea.setSelectionRange(pos + m[0].length, pos + m[0].length);
-        updateCursorOnly();
-        return true;
-      }
+      if (m) targetPos = pos + m[0].length;
+    } else if ([')', ']', '}', '"', "'", ';', '`', '>'].includes(next)) {
+      targetPos = pos + 1;
     }
-    // Jump past single closing delimiter or semicolon
-    if ([')', ']', '}', '"', "'", ';', '`', '>'].includes(next)) {
-      textarea.setSelectionRange(pos + 1, pos + 1);
+    if (targetPos === -1) return false;
+    if (cmEditor) {
+      const safe = Math.max(0, Math.min(cmEditor.view.state.doc.length, targetPos));
+      cmEditor.view.dispatch({ selection: { anchor: safe, head: safe }, scrollIntoView: true });
+      cmEditor.focus();
+      updateCMCursorStatus();
+    } else {
+      textarea.setSelectionRange(targetPos, targetPos);
       updateCursorOnly();
-      return true;
     }
-    return false;
+    return true;
   }
 
   function handleSmartTab(shift = false) {
@@ -4577,7 +4573,8 @@ export function createCard({ title, body, tag = 'demo' }) {
     if (!state.activePath) return;
     if (cmEditor) {
       cmEditor.focus();
-      try { document.execCommand('undo'); } catch {}
+      if (typeof cmEditor.undo === 'function') cmEditor.undo();
+      else { try { document.execCommand('undo'); } catch {} }
       updateCMCursorStatus();
       return;
     }
@@ -4594,7 +4591,8 @@ export function createCard({ title, body, tag = 'demo' }) {
     if (!state.activePath) return;
     if (cmEditor) {
       cmEditor.focus();
-      try { document.execCommand('redo'); } catch {}
+      if (typeof cmEditor.redo === 'function') cmEditor.redo();
+      else { try { document.execCommand('redo'); } catch {} }
       updateCMCursorStatus();
       return;
     }
@@ -4766,6 +4764,7 @@ export function createCard({ title, body, tag = 'demo' }) {
           if (rec.lang && rec.lang !== file.language) {
             file.language = rec.lang;
             $('st-lang').textContent = file.language.toUpperCase();
+            if (cmEditor && typeof cmEditor.setLanguage === 'function') cmEditor.setLanguage(file.language);
             syncEditorVisuals(true);
           }
           if (typeof rec.scrollTop === 'number' && rec.scrollTop > 0) {
@@ -4786,10 +4785,23 @@ export function createCard({ title, body, tag = 'demo' }) {
       const lines = file.content.split('\n');
       let pos = 0;
       for (let i = 0; i < Math.min(jumpToLine - 1, lines.length - 1); i++) pos += lines[i].length + 1;
-      textarea.focus();
-      textarea.setSelectionRange(pos, pos + (lines[jumpToLine - 1] || '').length);
-      textarea.scrollTop = Math.max(0, (jumpToLine - 4) * state.settings.fontSize * 1.55);
-      updateScrollSync();
+      const lineLen = (lines[jumpToLine - 1] || '').length;
+      if (cmEditor) {
+        const len = cmEditor.view.state.doc.length;
+        const from = Math.max(0, Math.min(len, pos));
+        const to = Math.max(from, Math.min(len, pos + lineLen));
+        cmEditor.view.dispatch({
+          selection: { anchor: from, head: to },
+          scrollIntoView: true
+        });
+        cmEditor.focus();
+        updateCMCursorStatus();
+      } else {
+        textarea.focus();
+        textarea.setSelectionRange(pos, pos + lineLen);
+        textarea.scrollTop = Math.max(0, (jumpToLine - 4) * state.settings.fontSize * 1.55);
+        updateScrollSync();
+      }
     }
 
     if (window.innerWidth < 768) setSidebarOpen(false);
@@ -4811,6 +4823,7 @@ export function createCard({ title, body, tag = 'demo' }) {
       else {
         state.activePath = null;
         textarea.value = '';
+        cmSetValueSilent('');
         docVersion++;
         hlCode._lastVer = -1;
         $('image-preview-pane').classList.remove('open');
@@ -4954,11 +4967,13 @@ export function createCard({ title, body, tag = 'demo' }) {
     const { start, end, text } = getCurrentLineBounds();
     const prefix = file.language === 'python' ? '# ' : file.language === 'html' ? '\x3c!-- ' : '// ';
     const suffix = file.language === 'html' ? ' --\x3e' : '';
-    const out = text.trimStart().startsWith(prefix.trim())
+    const lead = (text.match(/^\s*/) || [''])[0];
+    const bodyText = text.slice(lead.length);
+    const out = bodyText.startsWith(prefix.trim())
       ? (file.language === 'html'
-          ? text.replace(new RegExp(`^(\\s*)${prefix.trim()}\\s?`), '$1').replace(/\s?--\x3e$/, '')
-          : text.replace(new RegExp(`^(\\s*)${prefix.trim()}\\s?`), '$1'))
-      : prefix + text + suffix;
+          ? lead + bodyText.replace(new RegExp(`^${prefix.trim()}\\s?`), '').replace(/\s?--\x3e$/, '')
+          : lead + bodyText.replace(new RegExp(`^${prefix.trim()}\\s?`), ''))
+      : lead + prefix + bodyText + suffix;
     replaceEditorRange(start, end, out, start, start + out.length, 'insertText');
   }
 
@@ -5351,6 +5366,7 @@ export function createCard({ title, body, tag = 'demo' }) {
         await saveSnapshot(cur, 'Before Restore');
         cur.content = snap.content;
         textarea.value = snap.content;
+        cmSetValueSilent(snap.content);
         docVersion++;
         state.undoStacks.set(cur.path, [snap.content]);
         state.redoStacks.set(cur.path, []);
@@ -5884,6 +5900,7 @@ export function createCard({ title, body, tag = 'demo' }) {
       if (!f || f.isBinary) return;
       await saveSnapshot(f, 'Before AI Apply');
       textarea.value = blk.value;
+      cmSetValueSilent(blk.value);
       handleEditorInput(true);
       await persistFile(f);
       toast('Applied to ' + f.path);
@@ -6122,9 +6139,18 @@ export function createCard({ title, body, tag = 'demo' }) {
       const proj = state.projects.find(p => p.id === b.dataset.homeDel);
       if (!proj || state.projects.length <= 1) return;
       openConfirmModal('Delete Project', `Delete "${proj.name}" and all its files?`, async () => {
+        memFilesByProject.delete(proj.id);
         if (state.db) {
           const pf = await idbGetByIndex('v2_files', 'projectId', proj.id);
-          for (const f of pf) await idbDelete('v2_files', f.id);
+          for (const f of pf) {
+            await idbDelete('v2_files', f.id);
+            try { await idbDelete('syntax_cache', f.id); } catch {}
+          }
+          try {
+            const snaps = await idbGetByIndex('snapshots', 'projectId', proj.id);
+            for (const s of snaps) await idbDelete('snapshots', s.id);
+          } catch {}
+          try { await idbDelete('meta', 'proj_state_' + proj.id); } catch {}
         }
         await idbDelete('projects', proj.id);
         state.projects = state.projects.filter(p => p.id !== proj.id);
@@ -6591,8 +6617,20 @@ export function createCard({ title, body, tag = 'demo' }) {
     if (!state.findMatches.length) return;
     state.findIndex = (state.findIndex + delta + state.findMatches.length) % state.findMatches.length;
     const m = state.findMatches[state.findIndex];
-    textarea.focus(); textarea.setSelectionRange(m.start, m.end);
     $('find-count').textContent = `${state.findIndex + 1}/${state.findMatches.length}`;
+    if (cmEditor) {
+      const len = cmEditor.view.state.doc.length;
+      const from = Math.max(0, Math.min(len, m.start));
+      const to = Math.max(from, Math.min(len, m.end));
+      cmEditor.view.dispatch({
+        selection: { anchor: from, head: to },
+        scrollIntoView: true
+      });
+      cmEditor.focus();
+      updateCMCursorStatus();
+      return;
+    }
+    textarea.focus(); textarea.setSelectionRange(m.start, m.end);
     textarea.scrollTop = Math.max(0, (textarea.value.slice(0, m.start).split('\n').length - 3) * state.settings.fontSize * 1.55);
     updateScrollSync();
   }
@@ -7671,7 +7709,7 @@ export function createCard({ title, body, tag = 'demo' }) {
         const vv = window.visualViewport;
         const isPhone = window.innerWidth < 768;
         const kbOpen = isPhone && (window.innerHeight - vv.height > 120) && (vv.height < window.innerHeight * 0.82);
-        const editorFocused = document.activeElement === textarea;
+        const editorFocused = document.activeElement === textarea || !!(cmEditor && cmEditor.view.dom.contains(document.activeElement));
         document.body.classList.toggle('kb-open', kbOpen && editorFocused);
         // Pin #app exactly to the visible viewport above the soft keyboard
         if (isPhone) {
