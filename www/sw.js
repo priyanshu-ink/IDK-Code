@@ -1,10 +1,10 @@
-const CACHE_NAME = 'idk-kode-v2';
+const CACHE_NAME = 'idk-kode-v3';
 const ASSETS = [
   './',
   './index.html',
+  './editor.js',
   './manifest.json',
   './icon.svg'
-  // CodeMirror 6 add karne par yahan './editor.js' bhi daal dena
 ];
 
 self.addEventListener('install', (event) => {
@@ -29,14 +29,12 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // External API calls (GitHub sync, AI APIs) seedhe network pe jaane do
   if (url.origin !== self.location.origin) return;
 
   const isHtml =
     req.mode === 'navigate' ||
     (req.headers.get('accept') || '').includes('text/html');
 
-  // HTML ke liye network-first taaki online users ko naya update turant mile
   if (isHtml) {
     event.respondWith(
       fetch(req)
@@ -52,7 +50,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Baaki static assets ke liye cache-first
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
