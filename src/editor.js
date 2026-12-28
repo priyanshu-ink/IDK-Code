@@ -1,3 +1,4 @@
+
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState, Compartment } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
@@ -9,7 +10,7 @@ import {
   nextSnippetField,
   prevSnippetField
 } from "@codemirror/autocomplete";
-import { indentWithTab } from "@codemirror/commands";
+import { indentWithTab, undo, redo } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
 import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
@@ -133,6 +134,8 @@ window.createIdkEditor = ({ parent, doc = "", lang = "html", wordWrap = false, o
         effects: wrapConf.reconfigure(enabled ? EditorView.lineWrapping : [])
       });
     },
-    focus: () => view.focus()
+    focus: () => view.focus(),
+    undo: () => undo(view),
+    redo: () => redo(view)
   };
 };
