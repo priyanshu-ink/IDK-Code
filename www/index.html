@@ -3003,9 +3003,10 @@ export function createCard({ title, body, tag = 'demo' }) {
   }
 
   function tryEmmetAtCursor(force = false) {
-    const pos = textarea.selectionStart;
-    if (pos !== textarea.selectionEnd) return false;
-    const val = textarea.value;
+    const sel = getEditorSel();
+    const pos = sel.start;
+    if (pos !== sel.end) return false;
+    const val = getEditorVal();
     const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
     const before = val.slice(lineStart, pos);
     const m = before.match(/([!a-zA-Z][\w.#*>+:-]*)$/);
@@ -3018,16 +3019,7 @@ export function createCard({ title, body, tag = 'demo' }) {
     const expanded = expandEmmet(abbr);
     if (!expanded) return false;
     const start = pos - m[1].length;
-    const prevTop = textarea.scrollTop, prevLeft = textarea.scrollLeft;
-    if (typeof textarea.setRangeText === 'function') {
-      textarea.setRangeText(expanded, start, pos, 'end');
-    } else {
-      textarea.value = val.slice(0, start) + expanded + val.slice(pos);
-    }
-    textarea.setSelectionRange(start + expanded.length, start + expanded.length);
-    textarea.scrollTop = prevTop;
-    textarea.scrollLeft = prevLeft;
-    handleEditorInput(true, 'insertText');
+    replaceEditorRange(start, pos, expanded, start + expanded.length, start + expanded.length, 'insertText');
     toast('Emmet expanded: ' + m[1], 'info');
     return true;
   }
@@ -3036,8 +3028,7 @@ export function createCard({ title, body, tag = 'demo' }) {
      SMART TAB ENGINE (VS Code-style: AC, Multi-line, Snippets, Emmet, Tab-Out, Indent/Outdent)
   =========================================================== */
   function insertSnippetText(text, start, end) {
-    const val = textarea.value;
-    const prevTop = textarea.scrollTop, prevLeft = textarea.scrollLeft;
+    const val = getEditorVal();
     const lineStart = val.lastIndexOf('\n', start - 1) + 1;
     const baseIndent = (val.slice(lineStart, start).match(/^\s*/) || [''])[0];
     let ins = text.replace(/\n/g, '\n' + baseIndent);
@@ -3047,26 +3038,18 @@ export function createCard({ title, body, tag = 'demo' }) {
       ins = ins.slice(0, markerIdx) + ins.slice(markerIdx + 2);
       caretDelta = markerIdx;
     }
-    if (typeof textarea.setRangeText === 'function') {
-      textarea.setRangeText(ins, start, end, 'end');
-    } else {
-      textarea.value = val.slice(0, start) + ins + val.slice(end);
-    }
     const newPos = start + caretDelta;
-    textarea.setSelectionRange(newPos, newPos);
-    textarea.scrollTop = prevTop;
-    textarea.scrollLeft = prevLeft;
     closeAC();
-    textarea.focus();
-    handleEditorInput(true, 'insertText');
+    replaceEditorRange(start, end, ins, newPos, newPos, 'insertText');
   }
 
   function trySnippetAtCursor() {
-    const pos = textarea.selectionStart;
-    if (pos !== textarea.selectionEnd) return false;
+    const sel = getEditorSel();
+    const pos = sel.start;
+    if (pos !== sel.end) return false;
     const file = state.files.get(state.activePath);
     if (!file || file.isBinary) return false;
-    const val = textarea.value;
+    const val = getEditorVal();
     const lang = (typeof detectEmbeddedLang === 'function')
       ? detectEmbeddedLang(val, pos, file.language)
       : file.language;
@@ -3527,6 +3510,18 @@ export function createCard({ title, body, tag = 'demo' }) {
     if (cmEditor.getValue() === text) return;
     cmSuppressChange = true;
     try { cmEditor.setValue(text); } finally { cmSuppressChange = false; }
+  }
+
+  function getEditorSel() {
+    if (cmEditor) {
+      const m = cmEditor.view.state.selection.main;
+      return { start: Math.min(m.anchor, m.head), end: Math.max(m.anchor, m.head), head: m.head, anchor: m.anchor };
+    }
+    return { start: textarea.selectionStart, end: textarea.selectionEnd, head: textarea.selectionEnd, anchor: textarea.selectionStart };
+  }
+
+  function getEditorVal() {
+    return cmEditor ? cmEditor.getValue() : textarea.value;
   }
 
   let docVersion = 0;
@@ -4895,8 +4890,8 @@ export function createCard({ title, body, tag = 'demo' }) {
   }
 
   function getCurrentLineBounds() {
-    const val = textarea.value;
-    const pos = textarea.selectionStart;
+    const val = getEditorVal();
+    const pos = getEditorSel().start;
     const start = val.lastIndexOf('\n', pos - 1) + 1;
     let end = val.indexOf('\n', pos);
     if (end === -1) end = val.length;
@@ -4933,7 +4928,7 @@ export function createCard({ title, body, tag = 'demo' }) {
   }
 
   function deleteLine() {
-    const val = textarea.value;
+    const val = getEditorVal();
     const { start, end } = getCurrentLineBounds();
     const delEnd = end < val.length ? end + 1 : end;
     const delStart = end < val.length ? start : Math.max(0, start - 1);
@@ -4941,9 +4936,10 @@ export function createCard({ title, body, tag = 'demo' }) {
   }
 
   function moveLine(dir) {
-    const val = textarea.value;
+    const val = getEditorVal();
     const lines = val.split('\n');
-    const idx = getCursorLineCol().line - 1;
+    const posNow = getEditorSel().start;
+    const idx = val.slice(0, posNow).split('\n').length - 1;
     const target = idx + dir;
     if (target < 0 || target >= lines.length) return;
     [lines[idx], lines[target]] = [lines[target], lines[idx]];
