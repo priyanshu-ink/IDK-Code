@@ -1468,6 +1468,46 @@
     font-size: 11.5px; color: var(--fg-primary); line-height: 1.45;
   }
 
+
+  /* ================= CODEMIRROR 6 INTEGRATION ================= */
+  #cm-host {
+    position: absolute; inset: 0; z-index: 3; display: none;
+    background: var(--bg-editor); color: var(--fg-primary);
+    overflow: hidden;
+  }
+  .editor-wrap.cm-active #cm-host { display: block; }
+  .editor-wrap.cm-active #gutter,
+  .editor-wrap.cm-active #highlight-layer,
+  .editor-wrap.cm-active #code-input,
+  .editor-wrap.cm-active #active-line-bar,
+  .editor-wrap.cm-active #ac-popup { display: none !important; }
+  #cm-host .cm-editor {
+    height: 100%; width: 100%;
+    background: var(--bg-editor); color: var(--fg-primary);
+    font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", "Fira Code", Menlo, Monaco, Consolas, monospace;
+    font-size: var(--ed-font-size); line-height: var(--ed-lh-px);
+  }
+  #cm-host .cm-scroller { overflow: auto; font-family: inherit; line-height: inherit; }
+  #cm-host .cm-gutters {
+    background: var(--bg-gutter); color: var(--fg-line);
+    border-right: 1px solid rgba(128,128,128,0.16);
+  }
+  #cm-host .cm-activeLineGutter {
+    background: var(--bg-active-line); color: var(--fg-line-active); font-weight: 600;
+  }
+  #cm-host .cm-activeLine { background: var(--bg-active-line); }
+  #cm-host .cm-content { caret-color: var(--accent-warm); padding: 10px 0 72px 0; }
+  #cm-host .cm-cursor, #cm-host .cm-dropCursor { border-left-color: var(--accent-warm); }
+  #cm-host .cm-selectionBackground, #cm-host ::selection { background: var(--selection) !important; }
+  #cm-host .cm-focused { outline: none; }
+  #cm-host .cm-tooltip {
+    background: var(--bg-modal); color: var(--fg-primary);
+    border: 1px solid var(--border-strong); border-radius: 8px;
+  }
+  #cm-host .cm-tooltip-autocomplete > ul > li[aria-selected] {
+    background: var(--bg-active); color: var(--fg-primary);
+  }
+
 </style>
 </head>
 <body data-theme="dark-plus">
@@ -1620,6 +1660,7 @@
       <div class="editor-wrap" id="editor-wrap">
         <div class="gutter mono" id="gutter"><div id="gutter-inner"></div></div>
         <div class="code-viewport" id="code-viewport">
+          <div id="cm-host"></div>
           <div id="active-line-bar"></div>
           <pre class="code-layer" id="highlight-layer" aria-hidden="true"><code id="highlight-code"></code></pre>
           <textarea
@@ -1822,6 +1863,7 @@
   </div>
 </div>
 
+<script src="./editor.js"></script>
 <script>
 (() => {
   'use strict';
@@ -3336,13 +3378,14 @@ console.table([
       json: 'json', md: 'markdown', markdown: 'markdown', py: 'python'
     };
     if (map[ext]) return map[ext];
-    // Auto syntax detection from content when extension is missing or .txt
-    if (content && content.length > 0) {
+    // Auto syntax detection from content (skip plain .txt notes)
+    if (content && content.length > 0 && ext !== 'txt') {
       const sample = content.slice(0, 1200).trimStart();
       if (/^<!DOCTYPE\s+html/i.test(sample) || /^<html[\s>]/i.test(sample) || /^<(?:div|section|main|head|body|svg|form)[\s>]/i.test(sample)) return 'html';
       if (/^[\{\[]/.test(sample)) {
         try { JSON.parse(content.length < 40000 ? content : sample); return 'json'; } catch {}
       }
+      if (/^import\s.+\sfrom\s+['"]/m.test(sample)) return 'javascript';
       if (/^(?:def\s+\w+\s*\(|import\s+\w+|from\s+\w+\s+import|class\s+\w+[:\(])/m.test(sample) && !/[;{}]\s*$/m.test(sample)) return 'python';
       if (/^(?:const|let|var|function|async|export|import)\s+/m.test(sample) || /=>/.test(sample)) return 'javascript';
       if (/^(?::root|\*|html|body|[.#][a-zA-Z_-][\w-]*)\s*\{[^}]*:/m.test(sample)) return 'css';
@@ -4086,6 +4129,50 @@ console.table([
   const gutterInner = $('gutter-inner');
   const activeLineBar = $('active-line-bar');
   const acPopup = $('ac-popup');
+  let cmEditor = null;
+  let cmSuppressChange = false;
+
+  function initCodeMirror() {
+    if (cmEditor || typeof window.createIdkEditor !== 'function') return false;
+    const host = $('cm-host');
+    if (!host) return false;
+    try {
+      cmEditor = window.createIdkEditor({
+        parent: host,
+        doc: textarea.value || '',
+        lang: (state.files.get(state.activePath)?.language) || 'html',
+        wordWrap: !!state.settings.wordWrap,
+        onChange: (text) => {
+          if (cmSuppressChange) return;
+          textarea.value = text;
+          handleEditorInput(false, 'insertText');
+        }
+      });
+      $('editor-wrap').classList.add('cm-active');
+      cmEditor.view.dom.addEventListener('keyup', updateCMCursorStatus);
+      cmEditor.view.dom.addEventListener('mouseup', updateCMCursorStatus);
+      return true;
+    } catch (e) {
+      cmEditor = null;
+      return false;
+    }
+  }
+
+  function updateCMCursorStatus() {
+    if (!cmEditor) return;
+    const st = cmEditor.view.state;
+    const pos = st.selection.main.head;
+    const line = st.doc.lineAt(pos);
+    const col = pos - line.from + 1;
+    $('st-cursor').textContent = `Ln ${line.number}, Col ${col}`;
+  }
+
+  function cmSetValueSilent(text) {
+    if (!cmEditor) return;
+    if (cmEditor.getValue() === text) return;
+    cmSuppressChange = true;
+    try { cmEditor.setValue(text); } finally { cmSuppressChange = false; }
+  }
 
   let docVersion = 0;
   let autoSaveTimer = null;
@@ -4161,8 +4248,13 @@ console.table([
     const themeObj = THEME_ORDER.find(t => t.id === state.settings.theme) || THEME_ORDER[0];
     $('st-theme').textContent = themeObj.label;
     $('st-indent').textContent = `Spaces: ${state.settings.tabSize}`;
-    lastGutterSig = '';
-    syncEditorVisuals();
+    if (cmEditor) {
+      cmEditor.setWordWrap(!!state.settings.wordWrap);
+      updateCMCursorStatus();
+    } else {
+      lastGutterSig = '';
+      syncEditorVisuals();
+    }
   }
 
   let lastWrapCache = { sig: '', heights: null };
@@ -4419,23 +4511,36 @@ console.table([
     if (sig !== lastGutterSig) {
       if (deferWrapMeasure) {
         clearTimeout(wrapGutterTimer);
-        wrapGutterTimer = setTimeout(() => { lastGutterSig = ''; renderGutterOnly(false); }, 200);
+        wrapGutterTimer = setTimeout(() => { lastGutterSig = ''; renderGutterOnly(false); }, 400);
         return;
       }
       lastGutterSig = sig;
       const heights = lines ? getWrapLineHeights(lines, lhPx) : null;
-      const frag = document.createDocumentFragment();
-      for (let i = 1; i <= linesCount; i++) {
-        const d = document.createElement('div');
-        d.className = 'gutter-line' + (i === activeLn ? ' active' : '') + (errSet && errSet.has(i) ? ' has-err' : '');
-        if (heights && heights[i - 1] && heights[i - 1] !== lhPx) {
-          d.style.height = heights[i - 1] + 'px';
+      const existing = gutterInner.children.length;
+      if (existing < linesCount) {
+        const frag = document.createDocumentFragment();
+        for (let i = existing; i < linesCount; i++) {
+          const d = document.createElement('div');
+          d.className = 'gutter-line';
+          d.textContent = String(i + 1);
+          frag.appendChild(d);
         }
-        d.textContent = i;
-        frag.appendChild(d);
+        gutterInner.appendChild(frag);
+      } else if (existing > linesCount) {
+        while (gutterInner.children.length > linesCount) {
+          gutterInner.removeChild(gutterInner.lastChild);
+        }
       }
-      gutterInner.textContent = '';
-      gutterInner.appendChild(frag);
+      for (let i = 0; i < linesCount; i++) {
+        const ln = i + 1;
+        const el = gutterInner.children[i];
+        const cls = 'gutter-line' + (ln === activeLn ? ' active' : '') + (errSet && errSet.has(ln) ? ' has-err' : '');
+        if (el.className !== cls) el.className = cls;
+        const nextH = (heights && heights[i] && heights[i] !== lhPx) ? (heights[i] + 'px') : '';
+        if (el.style.height !== nextH) el.style.height = nextH;
+        const txt = String(ln);
+        if (el.textContent !== txt) el.textContent = txt;
+      }
       lastActiveLn = activeLn;
     } else if (lastActiveLn !== activeLn) {
       const prevEl = gutterInner.children[lastActiveLn - 1];
@@ -5120,6 +5225,12 @@ console.table([
 
   function undoAction() {
     if (!state.activePath) return;
+    if (cmEditor) {
+      cmEditor.focus();
+      try { document.execCommand('undo'); } catch {}
+      updateCMCursorStatus();
+      return;
+    }
     const u = state.undoStacks.get(state.activePath) || [];
     if (u.length < 2) return;
     const r = state.redoStacks.get(state.activePath) || [];
@@ -5131,6 +5242,12 @@ console.table([
 
   function redoAction() {
     if (!state.activePath) return;
+    if (cmEditor) {
+      cmEditor.focus();
+      try { document.execCommand('redo'); } catch {}
+      updateCMCursorStatus();
+      return;
+    }
     const r = state.redoStacks.get(state.activePath) || [];
     if (!r.length) return;
     const next = r.pop();
@@ -5156,6 +5273,7 @@ console.table([
     }
   }
 
+  let detectTimer;
   function handleEditorInput(recordUndo = true, inputType = '') {
     const file = state.files.get(state.activePath);
     if (!file || file.isBinary) return;
@@ -5165,13 +5283,19 @@ console.table([
     file.updatedAt = Date.now();
     const wasDirty = state.dirtyPaths.has(file.path);
     state.dirtyPaths.add(file.path);
-    scheduleVisualSync();
+    if (cmEditor) {
+      updateCMCursorStatus();
+    } else {
+      scheduleVisualSync();
+    }
     if (!wasDirty) updateTabDirtyDot(file.path);
     updateSaveStatus();
 
-    const isDelOrCut = inputType.startsWith('delete') || inputType.startsWith('history');
-    if (isDelOrCut) closeAC();
-    else { scheduleAutocomplete(); scheduleHybridAC(); }
+    if (!cmEditor) {
+      const isDelOrCut = inputType.startsWith('delete') || inputType.startsWith('history');
+      if (isDelOrCut) closeAC();
+      else { scheduleAutocomplete(); scheduleHybridAC(); }
+    }
 
     clearTimeout(lintTimer);
     if (state.settings.liveLint) {
@@ -5179,13 +5303,21 @@ console.table([
     }
 
     clearTimeout(autoSaveTimer);
-    if (state.settings.autoSyntaxStorage && file.language === 'plaintext' && textarea.value.length > 8) {
-      const detected = detectLanguage(file.path, textarea.value);
-      if (detected !== 'plaintext') {
-        file.language = detected;
-        $('st-lang').textContent = detected.toUpperCase();
-        lastHlKey = '';
-      }
+    clearTimeout(detectTimer);
+    if (state.settings.autoSyntaxStorage && file.language === 'plaintext'
+        && !/\.txt$/i.test(file.path) && textarea.value.length > 8) {
+      detectTimer = setTimeout(() => {
+        const lang = detectLanguage(file.path, file.content);
+        if (lang === 'plaintext' || state.activePath !== file.path) return;
+        file.language = lang;
+        $('st-lang').textContent = lang.toUpperCase();
+        if (cmEditor) {
+          cmEditor.setLanguage(lang);
+        } else {
+          lastHlKey = '';
+          if (cmEditor) { updateCMCursorStatus(); } else { syncEditorVisuals(true); }
+        }
+      }, 600);
     }
     if (state.settings.autoSave) {
       const targetProjId = state.activeProjectId;
@@ -5259,7 +5391,13 @@ console.table([
       textarea.scrollTop = 0;
       textarea.scrollLeft = 0;
       textarea.setSelectionRange(0, 0);
-      if (state.settings.autoSyntaxStorage && file.language === 'plaintext' && file.content) {
+      initCodeMirror();
+      if (cmEditor) {
+        cmSetValueSilent(file.content);
+        cmEditor.setLanguage(file.language);
+        cmEditor.setWordWrap(!!state.settings.wordWrap);
+      }
+      if (state.settings.autoSyntaxStorage && file.language === 'plaintext' && !/\.txt$/i.test(path) && file.content) {
         const autoLang = detectLanguage(path, file.content);
         if (autoLang !== 'plaintext') file.language = autoLang;
       }
@@ -5352,6 +5490,19 @@ console.table([
   =========================================================== */
   function insertAtCursor(text, closeText = '') {
     if (!state.activePath) return;
+    if (cmEditor) {
+      const sel = cmEditor.view.state.selection.main;
+      const selected = cmEditor.view.state.doc.sliceString(sel.from, sel.to);
+      const full = (selected && closeText) ? (text + selected + closeText) : (text + closeText);
+      const anchor = (selected && closeText) ? (sel.from + text.length + selected.length) : (sel.from + text.length);
+      cmEditor.view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: full },
+        selection: { anchor }
+      });
+      cmEditor.focus();
+      updateCMCursorStatus();
+      return;
+    }
     const prevTop = textarea.scrollTop;
     const prevLeft = textarea.scrollLeft;
     const start = textarea.selectionStart, end = textarea.selectionEnd;
@@ -5372,6 +5523,14 @@ console.table([
   }
 
   function moveCaret(delta) {
+    if (cmEditor) {
+      const st = cmEditor.view.state;
+      const p = Math.max(0, Math.min(st.doc.length, st.selection.main.head + delta));
+      cmEditor.view.dispatch({ selection: { anchor: p }, scrollIntoView: true });
+      cmEditor.focus();
+      updateCMCursorStatus();
+      return;
+    }
     const p = Math.max(0, Math.min(textarea.value.length, textarea.selectionStart + delta));
     textarea.focus();
     textarea.setSelectionRange(p, p);
@@ -5390,6 +5549,17 @@ console.table([
   }
 
   function replaceEditorRange(start, end, text, selStart, selEnd, inputType = 'insertText') {
+    if (cmEditor) {
+      const safeStart = Math.max(0, Math.min(cmEditor.view.state.doc.length, start));
+      const safeEnd = Math.max(safeStart, Math.min(cmEditor.view.state.doc.length, end));
+      cmEditor.view.dispatch({
+        changes: { from: safeStart, to: safeEnd, insert: text },
+        selection: { anchor: Math.max(0, selStart), head: Math.max(0, selEnd) }
+      });
+      cmEditor.focus();
+      updateCMCursorStatus();
+      return;
+    }
     const prevTop = textarea.scrollTop, prevLeft = textarea.scrollLeft;
     if (typeof textarea.setRangeText === 'function') {
       textarea.setRangeText(text, start, end, 'end');
@@ -8067,7 +8237,7 @@ tick();` }
       <div class="setting-row"><div><div class="setting-label">Word Wrap</div></div><div class="toggle${s.wordWrap ? ' on' : ''}" id="tog-wrap"></div></div>
       <div class="setting-row"><div><div class="setting-label">Line Numbers</div></div><div class="toggle${s.lineNumbers ? ' on' : ''}" id="tog-ln"></div></div>
       <div class="setting-row"><div><div class="setting-label">Auto-Save (IDB)</div></div><div class="toggle${s.autoSave ? ' on' : ''}" id="tog-as"></div></div>
-      <div class="setting-row"><div><div class="setting-label">Auto Syntax Storage</div><div class="setting-sub">Saves syntax mode, scroll &amp; highlight cache in IDB</div></div><div class="toggle${s.autoSyntaxStorage ? ' on' : ''}" id="tog-syn"></div></div>
+      <div class="setting-row"><div><div class="setting-label">Auto Syntax Storage</div><div class="setting-sub">Saves language, scroll &amp; cursor position in IDB</div></div><div class="toggle${s.autoSyntaxStorage ? ' on' : ''}" id="tog-syn"></div></div>
       <div class="setting-row"><div><div class="setting-label">Live Lint (While Typing)</div><div class="setting-sub">Off = check errors only on Run (less CPU load)</div></div><div class="toggle${s.liveLint ? ' on' : ''}" id="tog-lint"></div></div>
       <div class="setting-row"><div><div class="setting-label">Symbol + Trackpad Bar</div></div><div class="toggle${s.symbolBar ? ' on' : ''}" id="tog-sb"></div></div>
     </div>`;
@@ -9107,9 +9277,23 @@ tick();` }
     $('st-lang').onclick = () => {
       const f = state.files.get(state.activePath); if (!f || f.isBinary) return;
       const langs = ['html','css','javascript','json','markdown','python','plaintext'];
-      f.language = langs[(langs.indexOf(f.language) + 1) % langs.length];
-      $('st-lang').textContent = f.language.toUpperCase();
-      syncEditorVisuals(); if (state.settings.liveLint) runLinter(); else clearProblems(); persistFile(f);
+      openSheet('Select Language', langs.map(lang => ({
+        label: (f.language === lang ? '✓ ' : '') + lang.toUpperCase(),
+        action: () => {
+          clearTimeout(detectTimer);
+          f.language = lang;
+          $('st-lang').textContent = lang.toUpperCase();
+          if (cmEditor) {
+            cmEditor.setLanguage(lang);
+          } else {
+            lastHlKey = '';
+            syncEditorVisuals(true);
+          }
+          if (state.settings.liveLint) runLinter(); else clearProblems();
+          persistFile(f);
+          scheduleSyntaxMetaSave(f);
+        }
+      })));
     };
 
     // File + Image Importer
@@ -9378,6 +9562,7 @@ tick();` }
   async function init() {
     try { const ls = localStorage.getItem('vsc_mobile_settings'); if (ls) state.settings = Object.assign({}, state.settings, JSON.parse(ls)); } catch {}
     if (!state.ai.slots.length) state.ai.slots = DEFAULT_AI_SLOTS.map(s => Object.assign({}, s));
+    initCodeMirror();
     applySettings();
     applySplitLayout();
     initPinchZoom();
