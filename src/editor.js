@@ -1,6 +1,8 @@
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState, Compartment } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
 import {
   snippetCompletion,
   acceptCompletion,
@@ -17,6 +19,26 @@ import { python } from "@codemirror/lang-python";
 
 const langConf = new Compartment();
 const wrapConf = new Compartment();
+
+// Saare 8 IDK Kode themes ke CSS variables se linked syntax colors
+const idkHighlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.operatorKeyword, t.modifier, t.definitionKeyword, t.moduleKeyword, t.bool, t.null, t.atom], color: "var(--tok-kw)" },
+  { tag: [t.controlKeyword, t.controlOperator], color: "var(--tok-ctrl)" },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "var(--tok-str)" },
+  { tag: [t.number, t.integer, t.float], color: "var(--tok-num)" },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "var(--tok-com)", fontStyle: "italic" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: "var(--tok-fn)" },
+  { tag: [t.tagName], color: "var(--tok-tag)" },
+  { tag: [t.attributeName], color: "var(--tok-attr)" },
+  { tag: [t.propertyName, t.attributeValue], color: "var(--tok-prop)" },
+  { tag: [t.typeName, t.className, t.namespace], color: "var(--tok-type)" },
+  { tag: [t.punctuation, t.separator, t.bracket, t.angleBracket, t.squareBracket, t.brace], color: "var(--tok-punct)" },
+  { tag: [t.heading, t.heading1, t.heading2, t.heading3], color: "var(--tok-md-h)", fontWeight: "700" },
+  { tag: [t.emphasis], fontStyle: "italic" },
+  { tag: [t.strong], fontWeight: "700" },
+  { tag: [t.link, t.url], color: "var(--accent)", textDecoration: "underline" },
+  { tag: [t.invalid], color: "var(--danger)" }
+]);
 
 const jsSnippets = [
   snippetCompletion("function ${1:name}(${2:params}) {\n  ${3}\n}", {
@@ -79,6 +101,7 @@ window.createIdkEditor = ({ parent, doc = "", lang = "html", wordWrap = false, o
       doc,
       extensions: [
         basicSetup,
+        syntaxHighlighting(idkHighlightStyle),
         langConf.of(getLangExt(lang)),
         wrapConf.of(wordWrap ? EditorView.lineWrapping : []),
         keymap.of([
